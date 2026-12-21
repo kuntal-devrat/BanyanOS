@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -167,7 +168,25 @@ static void on_sigsys(int sig, siginfo_t *si, void *vuc) {
 
     long ret;
     int handled = 0;
-    if (call.nr == SYS_rt_sigprocmask) {
+    uintptr_t sp_now = (uintptr_t)&call;
+    uintptr_t uc_addr = (uintptr_t)uc;
+    if ((call.nr == SYS_munmap || (call.nr == SYS_madvise && call.args[2] == MADV_DONTNEED)) &&
+        call.args[1] > 0) {
+        uintptr_t lo = (uintptr_t)call.args[0];
+        uintptr_t hi = lo + (uintptr_t)call.args[1];
+        if (hi > lo && ((sp_now >= lo && sp_now < hi) || (uc_addr >= lo && uc_addr < hi))) {
+            /* Guard against bionic/Chromium calling madvise(MADV_DONTNEED) or munmap
+             * on the thread's own live stack while on_sigsys sits on that same stack
+             * (which zeroes/unmaps uc -> SIGSEGV at fault addr 0xb8 in on_sigsys). */
+            uintptr_t guard = (sp_now < uc_addr ? sp_now : uc_addr) & ~((uintptr_t)0x3fffu);
+            if (call.nr == SYS_madvise && guard > lo + 0x4000u) {
+                (void)vu_raw_syscall(SYS_madvise, (long)lo, (long)(guard - 0x4000u - lo), MADV_DONTNEED, 0, 0, 0);
+            }
+            ret = 0;
+            handled = 1;
+        }
+    }
+    if (!handled && call.nr == SYS_rt_sigprocmask) {
         ret = emulate_sigprocmask(uc, call.args);
         handled = 1;
     } else if (call.nr == SYS_clone3) {

@@ -42,7 +42,7 @@ Tested on a real unrooted **Android 16 `arm64-v8a` device (Mali-G615, `I2404i`)*
 | Guest Profile | CPU Backend | Status | Verified Highlights |
 |---|---|---|---|
 | **Android 5.1.1 Lollipop (`arm64-v8a`)** | `libvine_urun.so` (native ARM64 + seccomp) | 🟡 **Boots live to Home Screen** | Live in-app UI, **~60 FPS** Mali-G615 presentation (`glErr=0x0`), touch input, 3-button nav bar, timezone sync, `AudioFlinger` → `AAudio`, `Camera2` HAL, `SYNC_IOC_*` virtual fences, `NETLINK_ROUTE` stub, 10 concurrent `Binder_*` threads, 0 ANRs |
-| **Android 4.4.2 KitKat (`armeabi-v7a`)** | `libbanyan_a32.so` (Dynarmic A32 → A64 JIT) | 🔴 **Currently regressed** | Boot currently halts at ~84% (`Scanning system packages...`) with `Message: Should raise coproc exception here` / `libc++abi: terminating` |
+| **Android 4.4.2 KitKat (`armeabi-v7a`)** | `libbanyan_a32.so` (Dynarmic A32 → A64 JIT) | 🟡 **Boots live to Home Screen** | Live in-app UI, Mali-G615 compositing (`glErr=0x0`), Launcher (`+6.8s`), Browser opens (`+5.7s`, no black screen), Recents thumbnails render cleanly (`+580ms`), `SYNC_IOC_*` virtual fences, namespaced abstract Unix sockets, clean session process reaping |
 | **Android 7–12+ / Linux / Windows / SteamOS** | Planned (`libvine_urun.so` / Wine+FEX/Box64 profiles) | ⚪ **Experimental / Planned** | Host profiles exist; bootable images not yet verified |
 
 <details>
@@ -58,7 +58,8 @@ Tested on a real unrooted **Android 16 `arm64-v8a` device (Mali-G615, `I2404i`)*
 - **Android 5.1.1 Browser (WebView 39):** crashes on `AudioThread` (`SIGSEGV` at fault address `0xb8`).
 - **Android 5.1.1 Recents thumbnails:** `SystemUI` renders header-only cards inside the Recents view, even though PNG thumbnails themselves are captured cleanly on disk (`384×384`).
 - **A5 ROM stub APKs:** `SpeechRecorder` and `NetSpeed` in the reference Android 5.1.1 ROM image are 5.5 KB stub APKs lacking `classes.dex`/`.odex`.
-- **Android 4.4.2 KitKat boot error:** hits `Message: Should raise coproc exception here` / `libc++abi: terminating` during `Scanning system packages...` at 84%.
+- **Android 4.4.2 KitKat Browser HTTPS:** Browser opens and renders cleanly without crashing, though legacy Chromium 30 may stall/fail modern HTTPS pages (`https://www.google.com/webhp`) due to outdated TLS/CA support.
+- **Android 4.4.2 `NativeCrashListener`:** logs one benign `ndebugsocket` `EADDRINUSE` during `system_server` startup.
 - **ICMP `ping`:** guest DNS and TCP work over the host network, while raw ICMP `ping` fails (`connect: Not a data message`) due to Android 16 sandbox restrictions.
 - **Unverified latest diff on hardware:** the latest build includes 12 additional Lollipop `libhwui` GLES2 exports (`glStencilFunc`, `glStencilOp`, `glClearStencil`, `glBlendEquation`, `glGenerateMipmap`, `glCopyTexSubImage2D`, `glIsEnabled`, renderbuffers), cached `GL_UNPACK_ALIGNMENT`, and an `adev_get_input_buffer_size` fix compiled cleanly but not yet re-tested on device.
 

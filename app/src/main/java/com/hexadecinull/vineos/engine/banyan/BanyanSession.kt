@@ -224,6 +224,8 @@ class BanyanSession(
             val f = File(rootfsDir, it)
             if (!f.exists()) runCatching { f.createNewFile() }
         }
+        // Remove any stale native debug socket so NativeCrashListener does not hit EADDRINUSE.
+        runCatching { File(rootfsDir, "data/system/ndebugsocket").delete() }
         // Clear any dangling absolute /data/user/0 symlink (e.g. -> /data/data or host-prefixed path)
         // so Java File.getCanonicalPath() resolves cleanly inside the guest VFS without double-prefixing.
         val user0 = File(rootfsDir, "data/user/0")
@@ -261,7 +263,7 @@ class BanyanSession(
             if [ -x /system/bin/keystore ]; then
               echo "Starting keystore…"
               /system/bin/keystore /data/misc/keystore &
-              sleep 0.05
+              sleep 0.25
             fi
             echo "Starting installd…"
             /system/bin/installd &
@@ -312,9 +314,16 @@ class BanyanSession(
             // Phase 2 default HWUI=1 (override via hwui.txt=0): apps render directly via Mali-G615
             // GPU-to-GPU PUBLISH_SHM_SURF (0 CPU copy, 0 glReadPixels, 120 FPS burst).
             "BANYAN_HWUI" to runCatching { File(instanceDir, "hwui.txt").readText().trim() }.getOrDefault("").ifEmpty { "1" },
-            "BANYAN_TIMEZONE" to instance.settings().timezone.ifBlank { java.util.TimeZone.getDefault().id.ifBlank { "UTC" } },
+            "BANYAN_TIMEZONE" to instance.settings().timezone.ifBlank { java.util.TimeZone.getDefault().id.ifBlank { "UTC" } }.let { tz ->
+                if (tz == "Asia/Kolkata") "Asia/Calcutta" else tz
+            },
+            "TZ" to instance.settings().timezone.ifBlank { java.util.TimeZone.getDefault().id.ifBlank { "UTC" } }.let { tz ->
+                if (tz == "Asia/Kolkata") "Asia/Calcutta" else tz
+            },
+            "BANYAN_TRACE_SEGV" to (if (File(instanceDir, "trace_segv.txt").exists()) "1" else ""),
             "ANDROID_ROOT" to "/system",
             "ANDROID_DATA" to "/data",
+            "ANDROID_NO_USE_FWMARK_CLIENT" to "1",
             "ANDROID_STORAGE" to "/storage",
             "EXTERNAL_STORAGE" to (if (isLollipopPlus) "/storage/sdcard" else "/sdcard"),
             "ASEC_MOUNTPOINT" to "/mnt/asec",
@@ -514,6 +523,7 @@ class BanyanSession(
     }
 
     fun stop(force: Boolean = false) {
+        val sid = sessionId
         runCatching { stdinWriter?.close() }
         stdinWriter = null
         val p = process
@@ -523,8 +533,11 @@ class BanyanSession(
                 p.destroyForcibly()
             } else {
                 p.destroy()
-                if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroyForcibly()
+                if (!p.waitFor(400, TimeUnit.MILLISECONDS)) p.destroyForcibly()
             }
+        }
+        if (sid.isNotEmpty()) {
+            killSessionProcesses(sid)
         }
         stopBinderBroker()
         cameraBridge?.stop()
@@ -534,6 +547,43 @@ class BanyanSession(
             runCatching { VineRuntime.stopBanyanGpu() }
         }
         sessionId = ""
+    }
+
+    private fun killSessionProcesses(sid: String) {
+        val myPid = android.os.Process.myPid()
+        val needle = "BANYAN_SESSION_ID=$sid".toByteArray(Charsets.UTF_8)
+        val pids = mutableListOf<Int>()
+        runCatching {
+            File("/proc").listFiles()?.forEach { entry ->
+                val pid = entry.name.toIntOrNull() ?: return@forEach
+                if (pid == myPid) return@forEach
+                val matched = runCatching {
+                    val envBytes = File(entry, "environ").readBytes()
+                    envBytes.containsSequence(needle)
+                }.getOrDefault(false)
+                if (matched) pids.add(pid)
+            }
+        }
+        pids.forEach { pid -> runCatching { android.os.Process.sendSignal(pid, 15) } }
+        if (pids.isNotEmpty()) {
+            runCatching { Thread.sleep(150) }
+            pids.forEach { pid -> runCatching { android.os.Process.sendSignal(pid, 9) } }
+            VineLog.i(VineLog.TAG_ENGINE, "Reaped ${pids.size} guest process(es) for session $sid")
+        }
+    }
+
+    private fun ByteArray.containsSequence(target: ByteArray): Boolean {
+        if (target.isEmpty() || size < target.size) return false
+        outer@ for (i in 0..(size - target.size)) {
+            for (j in target.indices) {
+                if (this[i + j] != target[j]) continue@outer
+            }
+            val end = i + target.size
+            if ((i == 0 || this[i - 1] == 0.toByte()) && (end == size || this[end] == 0.toByte())) {
+                return true
+            }
+        }
+        return false
     }
 
     fun diagnostics(): String {

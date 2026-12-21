@@ -417,6 +417,18 @@ static long open_virtual_proc_net_dev(void) {
     return open_memfd_text("proc_net_dev", kNetDev);
 }
 
+static long open_virtual_proc_version(void) {
+    static const char kVer[] =
+        "Linux version 3.10.0-banyan (banyan@localhost) (gcc version 4.9) #1 SMP PREEMPT\n";
+    return open_memfd_text("proc_version", kVer);
+}
+
+static long open_virtual_proc_cmdline(void) {
+    static const char kCmd[] =
+        "androidboot.hardware=banyan androidboot.selinux=permissive console=ttyS0\n";
+    return open_memfd_text("proc_cmdline", kCmd);
+}
+
 static long open_virtual_input0(void) {
     long fd = sc(SYS_socket, AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return fd;
@@ -1270,20 +1282,24 @@ static inline long guest_tid_compat(long real_tid) {
 }
 
 static void (*g_guest_segv_action)(int, siginfo_t *, void *) = nullptr;
+static void segv_spy_write(const char *s, size_t n) {
+    sc_write_all(2, s, n);
+    if (g_log_main_fd >= 0) sc_write_all(g_log_main_fd, s, n);
+}
 static void segv_spy_handler(int sig, siginfo_t *si, void *vuc) {
     uintptr_t fa = si ? (uintptr_t)si->si_addr : 0;
 #if defined(__aarch64__)
-    if (fa == 0xb8u) {
+    if (sig == SIGUSR2 || fa == 0xb8u || (fa < 0x1000u && fa != 0)) {
         ucontext_t *uc = (ucontext_t *)vuc;
         uintptr_t pc = (uintptr_t)uc->uc_mcontext.pc;
         uintptr_t lr = (uintptr_t)uc->uc_mcontext.regs[30];
         char buf[256];
         int n = snprintf(buf, sizeof(buf),
-                         "\n[SEGV-ARM64] fa=0x%lx pc=0x%lx lr=0x%lx x0=0x%lx x1=0x%lx x8=0x%lx x19=0x%lx\n",
-                         (unsigned long)fa, (unsigned long)pc, (unsigned long)lr,
+                         "\n[SEGV-ARM64] sig=%d fa=0x%lx pc=0x%lx lr=0x%lx x0=0x%lx x1=0x%lx x8=0x%lx x19=0x%lx\n",
+                         sig, (unsigned long)fa, (unsigned long)pc, (unsigned long)lr,
                          (unsigned long)uc->uc_mcontext.regs[0], (unsigned long)uc->uc_mcontext.regs[1],
                          (unsigned long)uc->uc_mcontext.regs[8], (unsigned long)uc->uc_mcontext.regs[19]);
-        if (n > 0) sc_write_all(2, buf, (size_t)n);
+        if (n > 0) segv_spy_write(buf, (size_t)n);
         long mfd = sc(SYS_openat, AT_FDCWD, (long)"/proc/self/maps", O_RDONLY | O_CLOEXEC, 0);
         if (mfd >= 0) {
             char mbuf[4096];
@@ -1298,8 +1314,8 @@ static void segv_spy_handler(int sig, siginfo_t *si, void *vuc) {
                         unsigned long lo = 0, hi = 0;
                         if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 &&
                             ((pc >= lo && pc < hi) || (lr >= lo && lr < hi))) {
-                            sc_write_all(2, "[SEGV-MAP] ", 11);
-                            sc_write_all(2, line, lp);
+                            segv_spy_write("[SEGV-MAP] ", 11);
+                            segv_spy_write(line, lp);
                         }
                         lp = 0;
                     }
@@ -1307,6 +1323,7 @@ static void segv_spy_handler(int sig, siginfo_t *si, void *vuc) {
             }
             sc(SYS_close, mfd);
         }
+        if (sig == SIGUSR2) return;
     }
 #else
     if (fa == 1u || fa == 0x200001u || (fa > 0 && fa < 0x1000000u && (fa & 0xffffu) == 1u)) {
@@ -1757,6 +1774,14 @@ static long banyan_vfs_syscall(const vu_call *call, int *handled) {
             *handled = 1;
             return open_virtual_proc_net_dev();
         }
+        if (strcmp(guest, "/proc/version") == 0) {
+            *handled = 1;
+            return open_virtual_proc_version();
+        }
+        if (strcmp(guest, "/proc/cmdline") == 0) {
+            *handled = 1;
+            return open_virtual_proc_cmdline();
+        }
         if (strcmp(guest, "/dev/input/event0") == 0) {
             *handled = 1;
             return open_virtual_input0();
@@ -1801,6 +1826,8 @@ static long banyan_vfs_syscall(const vu_call *call, int *handled) {
         if (strcmp(guest, "/proc/mounts") == 0 || strcmp(guest, "/proc/self/mounts") == 0) { *handled = 1; return open_virtual_proc_mounts(); }
         if (strcmp(guest, "/proc/meminfo") == 0) { *handled = 1; return open_virtual_proc_meminfo(); }
         if (strcmp(guest, "/proc/net/dev") == 0) { *handled = 1; return open_virtual_proc_net_dev(); }
+        if (strcmp(guest, "/proc/version") == 0) { *handled = 1; return open_virtual_proc_version(); }
+        if (strcmp(guest, "/proc/cmdline") == 0) { *handled = 1; return open_virtual_proc_cmdline(); }
         if (strcmp(guest, "/dev/input/event0") == 0) { *handled = 1; return open_virtual_input0(); }
         if ((strcmp(guest, "/dev/graphics/fb0") == 0 || strcmp(guest, "/dev/fb0") == 0) && g_fb_fd >= 0) {
             *handled = 1;
@@ -1952,6 +1979,17 @@ static long banyan_vfs_syscall(const vu_call *call, int *handled) {
         *handled = 1;
         return fd;
     }
+#ifdef SYS_timerfd_create
+    if (nr == SYS_timerfd_create) {
+        long clk = a[0];
+        if (clk == 8 /* CLOCK_REALTIME_ALARM */) clk = CLOCK_REALTIME;
+        else if (clk == 9 /* CLOCK_BOOTTIME_ALARM */) clk = CLOCK_BOOTTIME;
+        long rc = sc(SYS_timerfd_create, clk, a[1]);
+        if (rc < 0 && a[0] == 9) rc = sc(SYS_timerfd_create, CLOCK_MONOTONIC, a[1]);
+        *handled = 1;
+        return rc;
+    }
+#endif
     if (nr == SYS_getsockopt && a[1] == SOL_SOCKET && a[2] == SO_PEERCRED && a[3] != 0) {
         long rc = sc(SYS_getsockopt, a[0], a[1], a[2], a[3], a[4]);
         if (rc == 0) {
@@ -1990,6 +2028,35 @@ static long banyan_vfs_syscall(const vu_call *call, int *handled) {
     if (nr == SYS_connect && a[1] != 0 && a[2] >= (long)(sizeof(sa_family_t) + 2)) {
         struct sockaddr_un sun{};
         size_t sl = (size_t)a[2] < sizeof(sun) ? (size_t)a[2] : sizeof(sun);
+        if (vu_copy_from_guest(&sun, a[1], sl) == 0 && sun.sun_family == AF_UNIX && sun.sun_path[0] == '\0' &&
+            sl > offsetof(struct sockaddr_un, sun_path) + 1) {
+            size_t name_max = sl - offsetof(struct sockaddr_un, sun_path) - 1;
+            size_t name_len = strnlen(sun.sun_path + 1, name_max);
+            if (name_len > 0 && !(name_len >= 7 && memcmp(sun.sun_path + 1, "banyan_", 7) == 0)) {
+                struct sockaddr_un au{};
+                au.sun_family = AF_UNIX;
+                au.sun_path[0] = '\0';
+                const char pfx[] = "banyan_g_";
+                size_t n = sizeof(pfx) - 1;
+                memcpy(au.sun_path + 1, pfx, n);
+                size_t copy_n = name_len;
+                size_t sfx = g_session_id[0] ? (1 + strlen(g_session_id)) : 0;
+                if (n + copy_n + sfx > sizeof(au.sun_path) - 2) {
+                    copy_n = (sizeof(au.sun_path) - 2 > n + sfx) ? (sizeof(au.sun_path) - 2 - n - sfx) : 0;
+                }
+                memcpy(au.sun_path + 1 + n, sun.sun_path + 1, copy_n);
+                n += copy_n;
+                if (g_session_id[0]) {
+                    au.sun_path[1 + n++] = '_';
+                    size_t slen = strlen(g_session_id);
+                    if (n + slen > sizeof(au.sun_path) - 2) slen = sizeof(au.sun_path) - 2 - n;
+                    memcpy(au.sun_path + 1 + n, g_session_id, slen);
+                    n += slen;
+                }
+                *handled = 1;
+                return sc(SYS_connect, a[0], (long)&au, (long)(offsetof(struct sockaddr_un, sun_path) + 1 + n));
+            }
+        }
         if (vu_copy_from_guest(&sun, a[1], sl) == 0 && sun.sun_family == AF_UNIX && sun.sun_path[0] == '/') {
             const char *base = nullptr;
             if (strcmp(sun.sun_path, "/dev/socket/zygote") == 0) base = "banyan_zygote";
@@ -2000,6 +2067,10 @@ static long banyan_vfs_syscall(const vu_call *call, int *handled) {
             else if (strcmp(sun.sun_path, "/dev/socket/netd") == 0) base = "banyan_netd";
             else if (strcmp(sun.sun_path, "/dev/socket/mdns") == 0 || strcmp(sun.sun_path, "/dev/socket/mdnsd") == 0) base = "banyan_mdns";
             else if (strcmp(sun.sun_path, "/dev/socket/lmkd") == 0) base = "banyan_lmkd";
+            else if (strcmp(sun.sun_path, "/dev/socket/fwmarkd") == 0) {
+                *handled = 1;
+                return -ENOENT;
+            }
             else if (strcmp(sun.sun_path, "/dev/socket/logdw") == 0) {
                 set_fd_kind(a[0], FD_LOGD);
                 *handled = 1;
@@ -2028,6 +2099,35 @@ static long banyan_vfs_syscall(const vu_call *call, int *handled) {
     if (nr == SYS_bind && a[1] != 0 && a[2] >= (long)(sizeof(sa_family_t) + 2)) {
         struct sockaddr_un sun{};
         size_t sl = (size_t)a[2] < sizeof(sun) ? (size_t)a[2] : sizeof(sun);
+        if (vu_copy_from_guest(&sun, a[1], sl) == 0 && sun.sun_family == AF_UNIX && sun.sun_path[0] == '\0' &&
+            sl > offsetof(struct sockaddr_un, sun_path) + 1) {
+            size_t name_max = sl - offsetof(struct sockaddr_un, sun_path) - 1;
+            size_t name_len = strnlen(sun.sun_path + 1, name_max);
+            if (name_len > 0 && !(name_len >= 7 && memcmp(sun.sun_path + 1, "banyan_", 7) == 0)) {
+                struct sockaddr_un au{};
+                au.sun_family = AF_UNIX;
+                au.sun_path[0] = '\0';
+                const char pfx[] = "banyan_g_";
+                size_t n = sizeof(pfx) - 1;
+                memcpy(au.sun_path + 1, pfx, n);
+                size_t copy_n = name_len;
+                size_t sfx = g_session_id[0] ? (1 + strlen(g_session_id)) : 0;
+                if (n + copy_n + sfx > sizeof(au.sun_path) - 2) {
+                    copy_n = (sizeof(au.sun_path) - 2 > n + sfx) ? (sizeof(au.sun_path) - 2 - n - sfx) : 0;
+                }
+                memcpy(au.sun_path + 1 + n, sun.sun_path + 1, copy_n);
+                n += copy_n;
+                if (g_session_id[0]) {
+                    au.sun_path[1 + n++] = '_';
+                    size_t slen = strlen(g_session_id);
+                    if (n + slen > sizeof(au.sun_path) - 2) slen = sizeof(au.sun_path) - 2 - n;
+                    memcpy(au.sun_path + 1 + n, g_session_id, slen);
+                    n += slen;
+                }
+                *handled = 1;
+                return sc(SYS_bind, a[0], (long)&au, (long)(offsetof(struct sockaddr_un, sun_path) + 1 + n));
+            }
+        }
         if (vu_copy_from_guest(&sun, a[1], sl) == 0 && sun.sun_family == AF_UNIX && sun.sun_path[0] == '/') {
             const char *base = nullptr;
             if (strcmp(sun.sun_path, "/dev/socket/zygote") == 0) base = "banyan_zygote";
@@ -2147,7 +2247,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "--binder-broker64") == 0) {
         if (argc < 3) return 2;
         const char *sid = (argc >= 4) ? argv[3] : getenv("BANYAN_SESSION_ID");
-        start_aux_abstract_server("banyan_dns", sid, banyan::net::handle_dnsproxyd_conn);
+        start_aux_abstract_server("banyan_dns", sid, banyan::net::handle_dnsproxyd_conn64);
         start_aux_abstract_server("banyan_prop", sid, handle_prop_service_conn);
         start_aux_abstract_server("banyan_vold", sid, handle_vold_conn);
         start_aux_abstract_server("banyan_netd", sid, handle_netd_conn);
@@ -2176,9 +2276,13 @@ int main(int argc, char **argv) {
     }
     if (getenv("BANYAN_URUN_DEBUG")) g_debug_syscalls = 1;
     if (getenv("BANYAN_URUN_LOG_STDERR")) g_log_stderr = 1;
-#if defined(__x86_64__)
-    if (getenv("BANYAN_TRACE_SEGV")) g_trace_segv = 1;
-#endif
+    if (const char *ts = getenv("BANYAN_TRACE_SEGV"); ts && ts[0] == '1') {
+        g_trace_segv = 1;
+        struct sigaction sa{};
+        sa.sa_sigaction = segv_spy_handler;
+        sa.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigaction(SIGUSR2, &sa, nullptr);
+    }
     if (rootfs && rootfs[0] != '\0') {
         char logp[512];
         snprintf(logp, sizeof(logp), "%s/dev/log/main", rootfs);

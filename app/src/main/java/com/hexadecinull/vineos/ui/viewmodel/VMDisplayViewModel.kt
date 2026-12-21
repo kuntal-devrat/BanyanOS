@@ -132,6 +132,17 @@ class VMDisplayViewModel @Inject constructor(
         val errorJob = viewModelScope.launch {
             vmManager.errorFlow(id).collect { errorText = it }
         }
+        val alreadyBooted = vmManager.isSessionBooted(id)
+        if (alreadyBooted) {
+            isConsoleMode = vmManager.isConsoleSession(id)
+            guestWidth = vmManager.sessionWidth(id)
+            guestHeight = vmManager.sessionHeight(id)
+            bootProgress = 1.0f
+            bootStage = "Display active (${guestWidth}×${guestHeight})"
+            bootError = null
+            hasFrame = true
+            hasFbPixels = true
+        }
         val displayJob = viewModelScope.launch(Dispatchers.Default) {
             val found = instanceRepo.getById(id) ?: return@launch
             instance = found
@@ -420,14 +431,16 @@ class VMDisplayViewModel @Inject constructor(
                     updateBootProgress(fbFile?.parentFile)
                 }
                 if (VineRuntime.isLoaded && runCatching { VineRuntime.isBanyanGpuActive() }.getOrDefault(false)) {
-                    // Keep the shimmering Android boot animation visible until Android actually finishes
-                    // booting (instead of hiding it on SurfaceFlinger's blank black surface at t=1.5s).
-                    val bootReady = bootProgress >= 0.99f || (now - bootStartMs >= 38_000L)
+                    // Skip the boot splash immediately when re-entering an already-booted session.
+                    val bootReady = vmManager.isSessionBooted(instanceId) || bootProgress >= 0.99f || (now - bootStartMs >= 38_000L)
                     if (bootReady && !hasFbPixels) {
                         bootProgress = 1.0f
                         bootStage = "Mali-G615 GLES2 active (${fbW}×${fbH})"
                         bootError = null
                         hasFbPixels = true
+                        vmManager.markSessionBooted(instanceId)
+                    } else if (hasFbPixels) {
+                        vmManager.markSessionBooted(instanceId)
                     }
                     delay(if (hasFbPixels) 1000L else 200L)
                     continue
@@ -472,6 +485,7 @@ class VMDisplayViewModel @Inject constructor(
                             bootStage = "Display active (${fbW}×${fbH})"
                             bootError = null
                             hasFbPixels = true
+                            vmManager.markSessionBooted(instanceId)
                             val presentedOnGpu = VineRuntime.isLoaded &&
                                 runCatching { VineRuntime.presentBanyanRgbaGpu(fbFile.absolutePath, fbW, fbH) }.getOrDefault(false)
                             if (!presentedOnGpu && targetSurface != null && targetSurface.isValid) {
@@ -665,6 +679,7 @@ class VMDisplayViewModel @Inject constructor(
             fileBrowserBusy = true
             var ok = 0
             var fail = 0
+            val importedRelPaths = mutableListOf<String>()
             for (uri in uris) {
                 runCatching {
                     val displayName = resolveUriDisplayName(uri) ?: "imported_${System.currentTimeMillis()}"
@@ -675,12 +690,73 @@ class VMDisplayViewModel @Inject constructor(
                     } ?: error("unreadable uri")
                     dst.setReadable(true, false)
                     dst.setWritable(true, false)
+                    val rel = if (fileBrowserPath.isEmpty()) safeName else "$fileBrowserPath/$safeName"
+                    importedRelPaths.add(rel)
                     ok++
                 }.onFailure { fail++ }
+            }
+            if (importedRelPaths.isNotEmpty()) {
+                triggerGuestMediaScan(importedRelPaths)
             }
             fileBrowserBusy = false
             fileBrowserMessage = if (fail == 0) "Imported $ok file(s) to /sdcard/${fileBrowserPath}" else "Imported $ok, failed $fail"
             refreshGuestFiles(fileBrowserPath)
+        }
+    }
+
+    private fun triggerGuestMediaScan(relPaths: List<String>) {
+        val current = instance ?: return
+        val instDir = File(context.filesDir, "instances/${current.id}")
+        val rootfs = File(instDir, "rootfs")
+        val binderSock = File(instDir, "binder.sock")
+        if (!binderSock.exists()) return
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val isArm64 = File(rootfs, "system/bin/app_process64").isFile
+        val runnerBin = if (isArm64 && File(nativeDir, "libvine_urun.so").exists()) {
+            File(nativeDir, "libvine_urun.so")
+        } else {
+            File(nativeDir, "libbanyan_a32.so")
+        }
+        if (!runnerBin.exists()) return
+        val bcp = if (isArm64) {
+            "/system/framework/core-libart.jar:/system/framework/conscrypt.jar:/system/framework/okhttp.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/ims-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/apache-xml.jar"
+        } else {
+            "/system/framework/core.jar:/system/framework/conscrypt.jar:/system/framework/okhttp.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/framework2.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar:/system/framework/webviewchromium.jar"
+        }
+        val storagePrefix = if (isArm64) "/storage/sdcard" else "/sdcard"
+        val sid = vmManager.sessionId(current.id).orEmpty()
+        for (rel in relPaths) {
+            runCatching {
+                val fileUri = Uri.fromFile(File("$storagePrefix/$rel")).toString()
+                val pb = ProcessBuilder(
+                    runnerBin.absolutePath,
+                    "/system/bin/sh",
+                    "/system/bin/am",
+                    "broadcast",
+                    "-a",
+                    "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                    "-d",
+                    fileUri,
+                )
+                    .directory(instDir)
+                    .redirectErrorStream(true)
+                pb.environment().apply {
+                    if (!isArm64) put("LD_LIBRARY_PATH", nativeDir.absolutePath)
+                    put("PATH", "/system/bin:/sbin:/vendor/bin")
+                    put("BANYAN_ROOTFS", rootfs.absolutePath)
+                    put("BANYAN_DATA", File(rootfs, "data").absolutePath)
+                    put("BANYAN_TMP", File(instDir, "tmp").also { it.mkdirs() }.absolutePath)
+                    put("BANYAN_BINDER_SOCK", binderSock.absolutePath)
+                    put("BANYAN_SESSION_ID", sid)
+                    put("ANDROID_ROOT", "/system")
+                    put("ANDROID_DATA", "/data")
+                    put("EXTERNAL_STORAGE", storagePrefix)
+                    put("BOOTCLASSPATH", bcp)
+                }
+                val p = pb.start()
+                p.waitFor(4, java.util.concurrent.TimeUnit.SECONDS)
+                p.destroy()
+            }
         }
     }
 
@@ -741,7 +817,7 @@ class VMDisplayViewModel @Inject constructor(
             }
             fileBrowserBusy = true
             fileBrowserMessage = "Installing ${entry.name}…"
-            val guestApkPath = "/sdcard/${entry.relativePath}"
+            val guestApkPath = (if (isArm64) "/storage/sdcard/" else "/sdcard/") + entry.relativePath
             val bcp = if (isArm64) {
                 "/system/framework/core-libart.jar:/system/framework/conscrypt.jar:/system/framework/okhttp.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/ims-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/apache-xml.jar"
             } else {

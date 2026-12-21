@@ -22,11 +22,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.banyanos.app"
+        applicationId = providers.gradleProperty("banyan.appId").orElse("com.banyanos.app").get()
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.1.0-pre-alpha"
+        versionCode = 7
+        versionName = "0.1.1-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

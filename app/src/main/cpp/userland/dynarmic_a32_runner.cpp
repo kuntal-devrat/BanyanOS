@@ -1775,6 +1775,27 @@ public:
         swap_total_kb = std::min<uint64_t>(host_swap_total, 1024u * 1024u);
         swap_free_kb = std::min<uint64_t>(host_swap_free, swap_total_kb);
     }
+    int open_virtual_proc_version() {
+        static const char kVer[] =
+            "Linux version 3.10.0-banyan (banyan@localhost) (gcc version 4.8) #1 SMP PREEMPT\n";
+        const int fd = static_cast<int>(syscall(SYS_memfd_create, "proc_version", 0));
+        if (fd >= 0) {
+            const ssize_t w = write(fd, kVer, sizeof(kVer) - 1);
+            (void)w;
+            lseek(fd, 0, SEEK_SET);
+        }
+        return fd;
+    }
+    int open_virtual_proc_cmdline() {
+        static const char kCmd[] = "androidboot.hardware=banyan androidboot.mode=normal\n";
+        const int fd = static_cast<int>(syscall(SYS_memfd_create, "proc_cmdline", 0));
+        if (fd >= 0) {
+            const ssize_t w = write(fd, kCmd, sizeof(kCmd) - 1);
+            (void)w;
+            lseek(fd, 0, SEEK_SET);
+        }
+        return fd;
+    }
     int open_virtual_proc_meminfo() {
         uint64_t total_kb = 0, avail_kb = 0, swap_total_kb = 0, swap_free_kb = 0;
         read_instance_mem_budget_kb(total_kb, avail_kb, swap_total_kb, swap_free_kb);
@@ -3388,6 +3409,14 @@ public:
                     err_or(open_virtual_proc_meminfo());
                     return;
                 }
+                if (gp == "/proc/version") {
+                    err_or(open_virtual_proc_version());
+                    return;
+                }
+                if (gp == "/proc/cmdline") {
+                    err_or(open_virtual_proc_cmdline());
+                    return;
+                }
                 if (gp == "/proc/net/dev") {
                     err_or(open_virtual_proc_net_dev());
                     return;
@@ -3449,6 +3478,14 @@ public:
                 }
                 if (gp == "/proc/meminfo") {
                     err_or(open_virtual_proc_meminfo());
+                    return;
+                }
+                if (gp == "/proc/version") {
+                    err_or(open_virtual_proc_version());
+                    return;
+                }
+                if (gp == "/proc/cmdline") {
+                    err_or(open_virtual_proc_cmdline());
                     return;
                 }
                 if (gp == "/proc/net/dev") {
@@ -4194,6 +4231,36 @@ public:
                     ret(-EINVAL);
                     return;
                 }
+                if (((cmd >> 8) & 0xffu) == '>') {
+                    // Android 4.4 / 5.1 Linux 3.10 sync fence ioctls ('>' = 0x3e) on eventfd-backed virtual fences.
+                    if (cmd == 0x40043e00u /* SYNC_IOC_WAIT */) {
+                        ret(0);
+                        return;
+                    }
+                    if (cmd == 0xc0283e01u /* SYNC_IOC_MERGE */ && arg != 0) {
+                        const int nfd = dup(fd);
+                        if (nfd < 0) {
+                            err_or(nfd);
+                            return;
+                        }
+                        mem.write32(arg + 36, static_cast<uint32_t>(nfd));
+                        ret(0);
+                        return;
+                    }
+                    if (cmd == 0xc0283e02u /* SYNC_IOC_FENCE_INFO */ && arg != 0) {
+                        uint8_t info[40]{};
+                        const uint32_t ilen = 40u;
+                        std::memcpy(info, &ilen, 4);
+                        std::memcpy(info + 4, "banyan", 6);
+                        const int32_t status = 1;  // signaled
+                        std::memcpy(info + 36, &status, 4);
+                        mem.write_bytes(arg, info, sizeof(info));
+                        ret(0);
+                        return;
+                    }
+                    ret(0);
+                    return;
+                }
                 if (cmd == 0x5411u /* TIOCOUTQ */ && arg != 0) {
                     int pending = 0;
                     const int rc = ioctl(fd, TIOCOUTQ, &pending);
@@ -4499,6 +4566,22 @@ public:
                 mem.read_bytes(sa.data(), r[1], sa.size());
                 if (sa.size() > offsetof(struct sockaddr_un, sun_path)) {
                     const auto* sun = reinterpret_cast<const struct sockaddr_un*>(sa.data());
+                    if (sun->sun_family == AF_UNIX && sun->sun_path[0] == '\0' &&
+                        sa.size() > offsetof(struct sockaddr_un, sun_path) + 1) {
+                        const size_t name_len = sa.size() - offsetof(struct sockaddr_un, sun_path) - 1;
+                        const std::string gname(sun->sun_path + 1, strnlen(sun->sun_path + 1, name_len));
+                        if (!gname.empty() && gname.rfind("banyan_", 0) != 0) {
+                            const std::string target = abstract_sock_name(("banyan_g_" + gname).c_str());
+                            struct sockaddr_un au{};
+                            au.sun_family = AF_UNIX;
+                            au.sun_path[0] = '\0';
+                            const size_t n = std::min(target.size(), sizeof(au.sun_path) - 2);
+                            std::memcpy(au.sun_path + 1, target.data(), n);
+                            const socklen_t alen = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+                            err_or(bind(static_cast<int>(r[0]), reinterpret_cast<struct sockaddr*>(&au), alen));
+                            return;
+                        }
+                    }
                     if (sun->sun_family == AF_UNIX && sun->sun_path[0] == '/') {
                         const size_t path_max = sa.size() - offsetof(struct sockaddr_un, sun_path);
                         const std::string upath(sun->sun_path, strnlen(sun->sun_path, path_max));
@@ -4522,7 +4605,23 @@ public:
                 // Virtualize KitKat's /dev/socket/property_service so SystemProperties.set() succeeds without AOSP init.
                 if (sa.size() >= sizeof(sa_family_t) + 1) {
                     const auto* sun = reinterpret_cast<const struct sockaddr_un*>(sa.data());
-                    if (sun->sun_family == AF_UNIX) {
+                    if (sun->sun_family == AF_UNIX && sun->sun_path[0] == '\0' &&
+                        sa.size() > offsetof(struct sockaddr_un, sun_path) + 1) {
+                        const size_t name_len = sa.size() - offsetof(struct sockaddr_un, sun_path) - 1;
+                        const std::string gname(sun->sun_path + 1, strnlen(sun->sun_path + 1, name_len));
+                        if (!gname.empty() && gname.rfind("banyan_", 0) != 0) {
+                            const std::string target = abstract_sock_name(("banyan_g_" + gname).c_str());
+                            struct sockaddr_un au{};
+                            au.sun_family = AF_UNIX;
+                            au.sun_path[0] = '\0';
+                            const size_t n = std::min(target.size(), sizeof(au.sun_path) - 2);
+                            std::memcpy(au.sun_path + 1, target.data(), n);
+                            const socklen_t alen = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+                            err_or(connect(static_cast<int>(r[0]), reinterpret_cast<struct sockaddr*>(&au), alen));
+                            return;
+                        }
+                    }
+                    if (sun->sun_family == AF_UNIX && sun->sun_path[0] != '\0') {
                         const size_t path_max = sa.size() - offsetof(struct sockaddr_un, sun_path);
                         const std::string upath(sun->sun_path, strnlen(sun->sun_path, path_max));
                         if (upath == "/dev/socket/zygote" || upath == "/dev/socket/installd") {

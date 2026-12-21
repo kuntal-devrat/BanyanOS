@@ -59,6 +59,7 @@ class VineVMManager @Inject constructor(
     private val errorFlows = ConcurrentHashMap<String, MutableStateFlow<String?>>()
     private val startLocks = ConcurrentHashMap<String, Mutex>()
     private val sessions = ConcurrentHashMap<String, BanyanSession>()
+    private val bootedSessions = ConcurrentHashMap.newKeySet<String>()
     private val persistQueue = Channel<Pair<String, VMStatus>>(Channel.UNLIMITED)
     private val snapshotEventFlow = MutableSharedFlow<SnapshotEvent>(extraBufferCapacity = 16)
     private val serviceMutex = Mutex()
@@ -102,6 +103,13 @@ class VineVMManager @Inject constructor(
     fun sessionWidth(instanceId: String): Int = sessions[instanceId]?.targetWidth ?: 720
 
     fun sessionHeight(instanceId: String): Int = sessions[instanceId]?.targetHeight ?: 1280
+
+    fun markSessionBooted(instanceId: String) {
+        if (sessions.containsKey(instanceId)) bootedSessions.add(instanceId)
+    }
+
+    fun isSessionBooted(instanceId: String): Boolean =
+        sessions.containsKey(instanceId) && bootedSessions.contains(instanceId)
 
     fun sendConsoleInput(instanceId: String, line: String) {
         sessions[instanceId]?.sendConsoleInput(line)
@@ -162,8 +170,10 @@ class VineVMManager @Inject constructor(
     }
 
     private suspend fun halt(instanceId: String, force: Boolean) = withContext(Dispatchers.IO) {
-        sessions.remove(instanceId)?.stop(force = force)
+        bootedSessions.remove(instanceId)
+        val session = sessions.remove(instanceId)
         setStatus(instanceId, VMStatus.STOPPED)
+        session?.stop(force = force)
         updateService()
     }
 

@@ -32,6 +32,19 @@ struct GuestAddrInfo32 {
 };
 static_assert(sizeof(GuestAddrInfo32) == 32, "ARM32 bionic addrinfo must be 32 bytes");
 
+struct GuestAddrInfo64 {
+    int32_t ai_flags;
+    int32_t ai_family;
+    int32_t ai_socktype;
+    int32_t ai_protocol;
+    uint32_t ai_addrlen;
+    uint32_t _pad;
+    uint64_t ai_canonname;
+    uint64_t ai_addr;
+    uint64_t ai_next;
+};
+static_assert(sizeof(GuestAddrInfo64) == 48, "ARM64 bionic addrinfo must be 48 bytes");
+
 inline void send_u32_be(int fd, uint32_t v) {
     const uint32_t be = htonl(v);
     send(fd, &be, 4, MSG_NOSIGNAL);
@@ -43,7 +56,7 @@ inline void send_dns_fail(int fd, int rv) {
     send_u32_be(fd, static_cast<uint32_t>(rv));
 }
 
-inline void handle_dnsproxyd_conn(int sfd) {
+inline void handle_dnsproxyd_conn_impl(int sfd, bool is_64bit) {
     std::string req;
     char buf[1024];
     for (;;) {
@@ -81,19 +94,39 @@ inline void handle_dnsproxyd_conn(int sfd) {
         const int rc = getaddrinfo(host.empty() ? nullptr : host.c_str(),
                                    serv.empty() ? nullptr : serv.c_str(),
                                    &hints, &res);
+        if (getenv("BANYAN_DEBUG_DNS")) {
+            static int s_dns_log = 0;
+            if (s_dns_log++ < 24) {
+                fprintf(stderr, "[dns%d] q='%s' host='%s' serv='%s' fam=%d st=%d proto=%d rc=%d\n",
+                        is_64bit ? 64 : 32, req.c_str(), host.c_str(), serv.c_str(),
+                        hints.ai_family, hints.ai_socktype, hints.ai_protocol, rc);
+                fflush(stderr);
+            }
+        }
         if (rc == 0 && res) {
             const char ok[4] = {'2', '2', '2', '\0'};
             send(sfd, ok, 4, MSG_NOSIGNAL);
             for (struct addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
                 if (!ai->ai_addr || ai->ai_addrlen == 0 || ai->ai_addrlen > 128) continue;
-                GuestAddrInfo32 gai{};
-                gai.ai_flags = ai->ai_flags;
-                gai.ai_family = ai->ai_family;
-                gai.ai_socktype = ai->ai_socktype;
-                gai.ai_protocol = ai->ai_protocol;
-                gai.ai_addrlen = static_cast<uint32_t>(ai->ai_addrlen);
-                send_u32_be(sfd, static_cast<uint32_t>(sizeof(gai)));
-                send(sfd, &gai, sizeof(gai), MSG_NOSIGNAL);
+                if (is_64bit) {
+                    GuestAddrInfo64 gai{};
+                    gai.ai_flags = ai->ai_flags;
+                    gai.ai_family = ai->ai_family;
+                    gai.ai_socktype = ai->ai_socktype;
+                    gai.ai_protocol = ai->ai_protocol;
+                    gai.ai_addrlen = static_cast<uint32_t>(ai->ai_addrlen);
+                    send_u32_be(sfd, static_cast<uint32_t>(sizeof(gai)));
+                    send(sfd, &gai, sizeof(gai), MSG_NOSIGNAL);
+                } else {
+                    GuestAddrInfo32 gai{};
+                    gai.ai_flags = ai->ai_flags;
+                    gai.ai_family = ai->ai_family;
+                    gai.ai_socktype = ai->ai_socktype;
+                    gai.ai_protocol = ai->ai_protocol;
+                    gai.ai_addrlen = static_cast<uint32_t>(ai->ai_addrlen);
+                    send_u32_be(sfd, static_cast<uint32_t>(sizeof(gai)));
+                    send(sfd, &gai, sizeof(gai), MSG_NOSIGNAL);
+                }
                 send_u32_be(sfd, static_cast<uint32_t>(ai->ai_addrlen));
                 send(sfd, ai->ai_addr, ai->ai_addrlen, MSG_NOSIGNAL);
                 const uint32_t clen = ai->ai_canonname ? static_cast<uint32_t>(std::strlen(ai->ai_canonname) + 1) : 0u;
@@ -160,6 +193,14 @@ inline void handle_dnsproxyd_conn(int sfd) {
     // Fallback reply for gethostbyaddr/other resolver queries.
     send_dns_fail(sfd, 1);
     close(sfd);
+}
+
+inline void handle_dnsproxyd_conn(int sfd) {
+    handle_dnsproxyd_conn_impl(sfd, false);
+}
+
+inline void handle_dnsproxyd_conn64(int sfd) {
+    handle_dnsproxyd_conn_impl(sfd, true);
 }
 
 inline void handle_native_daemon_conn(int sfd, bool is_vold, bool is_mdns) {
