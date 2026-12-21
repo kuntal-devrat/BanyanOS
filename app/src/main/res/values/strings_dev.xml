@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="dev_copied">Copied</string>
+    <string name="engine_hv">Hypervisor</string>
+    <string name="engine_hv_desc">Boots the ROM as a virtual machine with its own kernel, through the Virtualization Framework or crosvm</string>
+    <string name="hv_backend_auto">Automatic</string>
+    <string name="hv_backend_auto_desc">Uses the Virtualization Framework when it is available and crosvm when you have root</string>
+    <string name="hv_backend_avf">Virtualization Framework</string>
+    <string name="hv_backend_avf_desc">Android\'s own virtualization service, needs a one time permission grant and no root</string>
+    <string name="hv_backend_crosvm">crosvm</string>
+    <string name="hv_backend_crosvm_desc">Started by VineOS as root on the phone\'s hypervisor device</string>
+    <string name="logs_buffer_lines" formatted="true">%d lines</string>
+    <string name="logs_copy_visible">Copy the visible logs</string>
+    <string name="logs_level_debug">Debug</string>
+    <string name="logs_level_error">Error</string>
+    <string name="logs_level_info">Info</string>
+    <string name="logs_level_verbose">Verbose</string>
+    <string name="logs_level_warn">Warning</string>
+    <string name="logs_match_position" formatted="true">%1$d of %2$d</string>
+    <string name="logs_next_match">Next match</string>
+    <string name="logs_no_matches">No matches</string>
+    <string name="logs_only_matches">Only matches</string>
+    <string name="logs_option_buffer">Lines kept in memory</string>
+    <string name="logs_option_timestamps">Show timestamps</string>
+    <string name="logs_option_wrap">Wrap long lines</string>
+    <string name="logs_options">Log options</string>
+    <string name="logs_pause">Pause</string>
+    <string name="logs_paused_note">paused</string>
+    <string name="logs_previous_match">Previous match</string>
+    <string name="logs_resume">Resume</string>
+    <string name="logs_source_all">All sources</string>
+    <string name="developer_section_engine">Vine Engine</string>
+    <string name="developer_grace">Shutdown wait</string>
+    <string name="developer_grace_desc">How long a guest gets to shut down on its own before it is stopped</string>
+    <string name="developer_seconds" formatted="true">%d seconds</string>
+    <string name="developer_zram">Compressed memory</string>
+    <string name="developer_zram_desc">The default size for new instances. Automatic picks a size for this phone.</string>
+    <string name="developer_zram_auto">Automatic</string>
+    <string name="developer_megabytes" formatted="true">%d MB</string>
+    <string name="developer_section_diagnostics">Diagnostics</string>
+    <string name="developer_self_test">Engine self test</string>
+    <string name="developer_self_test_desc">Checks the Android version, permissions, hypervisor devices and the plan</string>
+    <string name="developer_section_access">Virtual machine permissions</string>
+    <string name="developer_grant_ok">Both permissions are granted</string>
+    <string name="developer_grant_missing" formatted="true">Missing: %s</string>
+    <string name="developer_grant_intro">Custom virtual machines need two permissions that only a computer, root or Shizuku can give. With USB debugging on, run these on a computer.</string>
+    <string name="developer_grant_now">Grant with root or Shizuku</string>
+    <string name="developer_grant_running">Granting</string>
+    <string name="developer_intro">These change how the Vine Engine runs. The defaults are right for most phones.</string>
+    <string name="developer_extra_args">Extra crosvm options</string>
+    <string name="developer_extra_args_desc">Added to the crosvm command line. Only a short list of options is accepted.</string>
+    <string name="instance_section_vm">Engine and virtual machine</string>
+    <string name="instance_vm_note">The options below the engine apply when the instance runs on the hypervisor engine.</string>
+    <string name="instance_hv_backend">Hypervisor</string>
+    <string name="instance_resolution">Guest resolution</string>
+    <string name="instance_dpi">Screen density</string>
+    <string name="instance_dpi_auto">Automatic</string>
+    <string name="instance_dpi_value" formatted="true">%d dpi</string>
+    <string name="instance_zram">Compressed memory</string>
+    <string name="instance_zram_off">Off</string>
+    <string name="instance_grace">Shutdown wait</string>
+    <string name="instance_boot_args">Extra kernel arguments</string>
+    <string name="instance_boot_args_hint">Added to the guest kernel command line. Letters, digits and . _ = , : / @ + - only.</string>
+    <string name="developer_section_recommended">Recommended for this phone</string>
+    <string name="developer_rec_chip" formatted="true">%1$s, %2$s tier</string>
+    <string name="developer_rec_guest" formatted="true">Guest: %1$d MB memory, %2$d cores</string>
+    <string name="developer_rec_screen" formatted="true">Screen: %1$d x %2$d at %3$d dpi, up to %4$d fps</string>
+    <string name="developer_rec_zram" formatted="true">Compressed memory: %s</string>
+    <string name="developer_rec_wait" formatted="true">Shutdown wait: %d seconds</string>
+    <string name="developer_rec_order" formatted="true">Hypervisor order: %s</string>
+    <string name="developer_rec_blocked" formatted="true">Nothing can start yet: %s</string>
+    <string name="developer_rec_apply">Use the recommended wait and frame rate</string>
+</resources>

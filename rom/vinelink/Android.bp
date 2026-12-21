@@ -1,0 +1,10 @@
+// Stub for ROM builders, point include_dirs at app/src/main/cpp/link of this repo inside your tree, init starts it from init.vine.rc.
+cc_binary {
+    name: "vinelinkd",
+    srcs: ["vinelinkd.c"],
+    local_include_dirs: ["."],
+    include_dirs: ["vendor/vineos/app/src/main/cpp/link"],
+    cflags: ["-std=gnu99", "-Wall", "-Wextra", "-Werror"],
+    static_executable: true,
+    installable: true,
+}

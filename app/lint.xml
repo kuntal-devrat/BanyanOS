@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Renovate owns dependency and plugin versions -->
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <!-- The in app language picker changes the locale on purpose -->
+    <issue id="AppBundleLocaleChanges" severity="ignore" />
+    <!-- Guest screen touch forwarding has no click semantics -->
+    <issue id="ClickableViewAccessibility" severity="ignore" />
+    <!-- Held while instances run and released when the last one stops -->
+    <issue id="WakelockTimeout" severity="ignore" />
+    <!-- Lock portrait is a user setting of the guest screen -->
+    <issue id="SourceLockedOrientationActivity" severity="ignore" />
+    <!-- localeConfig is for Android 13 and up, older versions use the in app picker -->
+    <issue id="UnusedAttribute" severity="ignore" />
+    <!-- Counts like 3 cores are not worth a plural in every language yet -->
+    <issue id="PluralsCandidate" severity="ignore" />
+    <!-- READ_MEDIA_IMAGES is declared but no screen asks for photo access -->
+    <issue id="SelectedPhotoAccess" severity="ignore" />
+    <!-- New keys land in English first and are translated in a later step -->
+    <issue id="MissingTranslation" severity="warning" />
+</lint>

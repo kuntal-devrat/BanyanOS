@@ -1,0 +1,63 @@
+# VineOS guest additions, init loads this from the ramdisk root when ro.hardware is vine
+
+# Tells the engine that Android finished booting, it waits for this file before it reports the instance as running
+service vine-boot-marker /system/bin/sh -c "echo 1 > /vine/boot_completed"
+    class late_start
+    user root
+    group root
+    disabled
+    oneshot
+
+# Network setup inside the guest, see net.sh
+service vine-net /system/bin/sh /system/etc/vine/net.sh
+    class late_start
+    user root
+    group root
+    disabled
+    oneshot
+
+# Picks the graphics renderer from ro.boot.vine.gpu before the first app starts, see gpu.sh
+service vine-gpu /system/bin/sh /system/etc/vine/gpu.sh
+    class core
+    user root
+    group root
+    disabled
+    oneshot
+
+# The input and app control agent (rom/agent). The phone reaches it through /vine/agent.sock
+service vine-agent /system/bin/app_process -Djava.class.path=/system/framework/vine-agent.jar /system/bin com.hexadecinull.vineos.agent.VineAgent
+    class late_start
+    user root
+    group root
+    disabled
+
+# Streams the screen and bridges the agent and logcat to the phone over vsock, see rom/vinelink
+service vinelinkd /system/bin/vinelinkd
+    class late_start
+    user root
+    group root
+    disabled
+
+# Sets up zram swap from ro.boot.vine.zram, see zram.sh
+service vine-zram /system/bin/sh /system/etc/vine/zram.sh
+    class core
+    user root
+    group root
+    disabled
+    oneshot
+
+# The agent socket and the framebuffer file live here
+on post-fs
+    mkdir /vine 0755 root root
+
+# The renderer has to be chosen early, and vinelinkd has to be up before the first frames
+on boot
+    start vine-gpu
+    start vine-zram
+    start vinelinkd
+
+# Everything that needs a booted system starts here
+on property:sys.boot_completed=1
+    start vine-net
+    start vine-agent
+    start vine-boot-marker

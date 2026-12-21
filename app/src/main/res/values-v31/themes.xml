@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VineOS.Splash" parent="Theme.VineOS">
+        <item name="android:windowSplashScreenBackground">@color/vine_brand</item>
+        <item name="android:windowSplashScreenAnimationDuration">400</item>
+    </style>
+</resources>

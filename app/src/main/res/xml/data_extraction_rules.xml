@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cloud backup and device transfer rules: once a block has an include, each domain needs its own include first. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="." />
+        <include domain="database" path="." />
+        <exclude domain="database" path="vineos.db" />
+        <exclude domain="database" path="vineos.db-shm" />
+        <exclude domain="database" path="vineos.db-wal" />
+        <include domain="file" path="." />
+        <exclude domain="file" path="instances/" />
+        <exclude domain="file" path="roms/" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- No includes in this block: default is include-everything, then exclude all -->
+        <exclude domain="root" path="." />
+    </device-transfer>
+</data-extraction-rules>

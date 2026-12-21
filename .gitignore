@@ -1,0 +1,121 @@
+# VineOS: Android, NDK, Gradle and IDE files
+
+# Gradle
+.gradle/
+
+# CI Android SDK
+.android-sdk/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+# Android
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Log files
+*.log
+local.properties
+captures/
+
+# Room schema exports are tracked in git
+
+# NDK / CMake / C++
+.cxx/
+*.so
+*.o
+*.a
+*.d
+*.ninja
+*.ninja_deps
+*.ninja_log
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+_deps/
+
+# IntelliJ IDEA / Android Studio
+*.iml
+*.ipr
+*.iws
+.idea/
+!.idea/codeStyles/
+!.idea/inspectionProfiles/
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# Windows
+Thumbs.db
+Thumbs.db:encdata
+Desktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# Keys and secrets, never commit signing keys
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+*.p12
+*.pfx
+
+# ROM images and VM data are distributed through releases and the ROM store, not git
+*.vrom
+*.img
+*.iso
+*.qcow2
+*.raw
+
+# Test outputs
+test-results/
+lint-results/
+reports/
+
+# Proguard
+proguard/
+
+# Misc
+*.swp
+*.swo
+*.bak
+*.tmp
+*.orig
+nbproject/
+nbandroid/
+__pycache__/
+*.pyc
+.freebuff/
+scratch/

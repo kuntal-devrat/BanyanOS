@@ -1,0 +1,58 @@
+name: Build Rootless Runtime APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_x86_64:
+        description: "Also bundle libqemu_system_x86_64.so (larger APK)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+jobs:
+  build-rootless-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Run catalog and fetcher unit tests
+        run: |
+          PYTHONPATH=scripts python3 -m unittest scripts/test_public_catalog.py scripts/test_fetch_rootless_runtime.py -v
+
+      - name: Fetch and stage rootless PRoot + QEMU runtime (arm64-v8a)
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.include_x86_64 }}" = "true" ]; then
+            EXTRA="--include-x86-64"
+          fi
+          python3 scripts/fetch_rootless_runtime.py $EXTRA
+
+      - name: Build arm64-v8a debug APK with bundled rootless runtime
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon -Pandroid.injected.build.abi=arm64-v8a
+
+      - name: Upload rootless debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vineos-rootless-arm64-debug
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/intermediates/apk/debug/*.apk
+          retention-days: 14

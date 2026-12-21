@@ -1,0 +1,16 @@
+# Module-local build outputs, so app/ stays self-contained if it is split into its own module
+/build/
+/.cxx/
+/release/
+
+# Room schema history. Un-ignore if you want schema diffs tracked in git.
+/schemas/
+
+# Local keystore or signing config a developer might drop in this module.
+*.jks
+*.keystore
+keystore.properties
+
+# Loose APK/AAB someone built and forgot to move to Downloads.
+*.apk
+*.aab

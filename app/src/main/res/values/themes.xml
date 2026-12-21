@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VineOS.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/vine_window_bg</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+
+    <style name="Theme.VineOS" parent="Theme.VineOS.Base" />
+
+    <style name="Theme.VineOS.Splash" parent="Theme.VineOS" />
+</resources>

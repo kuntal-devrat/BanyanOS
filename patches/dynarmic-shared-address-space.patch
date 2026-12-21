@@ -1,0 +1,345 @@
+diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
+index bbdf925..d868ae8 100644
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -78,7 +78,8 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
+     oaknut::Label l_addr, l_this;
+ 
+     auto fn = [](const A32::UserConfig& conf, A32::VAddr vaddr) -> T {
+-        return conf.global_monitor->ReadAndMark<T>(conf.processor_id, vaddr, [&]() -> T {
++        const size_t pid = TlsProcessorId();
++        return conf.global_monitor->ReadAndMark<T>(pid ? pid : conf.processor_id, vaddr, [&]() -> T {
+             return (conf.callbacks->*callback)(vaddr);
+         });
+     };
+@@ -133,7 +134,8 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
+     oaknut::Label l_addr, l_this;
+ 
+     auto fn = [](const A32::UserConfig& conf, A32::VAddr vaddr, T value) -> u32 {
+-        return conf.global_monitor->DoExclusiveOperation<T>(conf.processor_id, vaddr,
++        const size_t pid = TlsProcessorId();
++        return conf.global_monitor->DoExclusiveOperation<T>(pid ? pid : conf.processor_id, vaddr,
+                                                             [&](T expected) -> bool {
+                                                                 return (conf.callbacks->*callback)(vaddr, value, expected);
+                                                             })
+@@ -182,6 +184,8 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
+ }
+ 
+ void A32AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
++    std::unique_lock<std::mutex> lk(cache_mu, std::defer_lock);
++    if (is_shared) lk.lock();
+     InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
+ }
+ 
+diff --git a/src/dynarmic/backend/arm64/a32_address_space.h b/src/dynarmic/backend/arm64/a32_address_space.h
+index 3b9e9fb..e8e4609 100644
+--- a/src/dynarmic/backend/arm64/a32_address_space.h
++++ b/src/dynarmic/backend/arm64/a32_address_space.h
+@@ -11,6 +11,11 @@
+ 
+ namespace Dynarmic::Backend::Arm64 {
+ 
++inline std::size_t& TlsProcessorId() {
++    static thread_local std::size_t id = 0;
++    return id;
++}
++
+ struct EmittedBlockInfo;
+ 
+ class A32AddressSpace final : public AddressSpace {
+diff --git a/src/dynarmic/backend/arm64/a32_interface.cpp b/src/dynarmic/backend/arm64/a32_interface.cpp
+index 6b38c41..ba719a9 100644
+--- a/src/dynarmic/backend/arm64/a32_interface.cpp
++++ b/src/dynarmic/backend/arm64/a32_interface.cpp
+@@ -21,12 +21,24 @@ namespace Dynarmic::A32 {
+ 
+ using namespace Backend::Arm64;
+ 
++struct SharedAddressSpace final {
++    UserConfig conf;
++    A32AddressSpace space;
++    explicit SharedAddressSpace(UserConfig c)
++            : conf(std::move(c))
++            , space(conf) {
++        space.SetShared(true);
++    }
++};
++
+ struct Jit::Impl final {
+-    Impl(Jit* jit_interface, A32::UserConfig conf)
++    Impl(Jit* jit_interface, A32::UserConfig conf, std::shared_ptr<SharedAddressSpace> shared)
+             : jit_interface(jit_interface)
+-            , conf(conf)
+-            , current_address_space(conf)
+-            , core(conf) {}
++            , conf(std::move(conf))
++            , shared_space(std::move(shared))
++            , owned_address_space(shared_space ? nullptr : std::make_unique<A32AddressSpace>(this->conf))
++            , current_address_space(shared_space ? shared_space->space : *owned_address_space)
++            , core(this->conf) {}
+ 
+     HaltReason Run() {
+         ASSERT(!jit_interface->is_executing);
+@@ -153,7 +165,9 @@ private:
+     Jit* jit_interface;
+     A32::UserConfig conf;
+     A32JitState current_state{};
+-    A32AddressSpace current_address_space;
++    std::shared_ptr<SharedAddressSpace> shared_space;
++    std::unique_ptr<A32AddressSpace> owned_address_space;
++    A32AddressSpace& current_address_space;
+     A32Core core;
+ 
+     volatile u32 halt_reason = 0;
+@@ -164,7 +178,25 @@ private:
+ };
+ 
+ Jit::Jit(UserConfig conf)
+-        : impl(std::make_unique<Impl>(this, conf)) {}
++        : impl(std::make_unique<Impl>(this, std::move(conf), nullptr)) {}
++
++Jit::Jit(UserConfig conf, std::shared_ptr<SharedAddressSpace> shared)
++        : impl(std::make_unique<Impl>(this, std::move(conf), std::move(shared))) {}
++
++std::shared_ptr<SharedAddressSpace> Jit::CreateSharedAddressSpace(UserConfig conf) {
++    return std::make_shared<SharedAddressSpace>(std::move(conf));
++}
++
++void Jit::SetThreadProcessorId(std::size_t proc_id) {
++    Backend::Arm64::TlsProcessorId() = proc_id;
++}
++
++void Jit::InvalidateSharedRange(const std::shared_ptr<SharedAddressSpace>& shared, std::uint32_t start_address, std::size_t length) {
++    if (!shared || length == 0) return;
++    boost::icl::interval_set<u32> ranges;
++    ranges.add(boost::icl::discrete_interval<u32>::closed(start_address, static_cast<u32>(start_address + length - 1)));
++    shared->space.InvalidateCacheRanges(ranges);
++}
+ 
+ Jit::~Jit() = default;
+ 
+diff --git a/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/backend/arm64/address_space.cpp
+index 2c7ae77..d03ddf9 100644
+--- a/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/backend/arm64/address_space.cpp
+@@ -36,6 +36,13 @@ AddressSpace::AddressSpace(size_t code_cache_size)
+ AddressSpace::~AddressSpace() = default;
+ 
+ CodePtr AddressSpace::Get(IR::LocationDescriptor descriptor) {
++    if (is_shared) {
++        std::lock_guard<std::mutex> lk(cache_mu);
++        if (const auto iter = block_entries.find(descriptor); iter != block_entries.end()) {
++            return iter->second;
++        }
++        return nullptr;
++    }
+     if (const auto iter = block_entries.find(descriptor); iter != block_entries.end()) {
+         return iter->second;
+     }
+@@ -43,6 +50,8 @@ CodePtr AddressSpace::Get(IR::LocationDescriptor descriptor) {
+ }
+ 
+ std::optional<IR::LocationDescriptor> AddressSpace::ReverseGetLocation(CodePtr host_pc) {
++    std::unique_lock<std::mutex> lk(cache_mu, std::defer_lock);
++    if (is_shared) lk.lock();
+     if (auto iter = reverse_block_entries.upper_bound(host_pc); iter != reverse_block_entries.begin()) {
+         // upper_bound locates the first value greater than host_pc, so we need to decrement
+         --iter;
+@@ -52,6 +61,8 @@ std::optional<IR::LocationDescriptor> AddressSpace::ReverseGetLocation(CodePtr h
+ }
+ 
+ CodePtr AddressSpace::ReverseGetEntryPoint(CodePtr host_pc) {
++    std::unique_lock<std::mutex> lk(cache_mu, std::defer_lock);
++    if (is_shared) lk.lock();
+     if (auto iter = reverse_block_entries.upper_bound(host_pc); iter != reverse_block_entries.begin()) {
+         // upper_bound locates the first value greater than host_pc, so we need to decrement
+         --iter;
+@@ -61,8 +72,10 @@ CodePtr AddressSpace::ReverseGetEntryPoint(CodePtr host_pc) {
+ }
+ 
+ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
+-    if (CodePtr block_entry = Get(descriptor)) {
+-        return block_entry;
++    std::unique_lock<std::mutex> lk(cache_mu, std::defer_lock);
++    if (is_shared) lk.lock();
++    if (const auto iter = block_entries.find(descriptor); iter != block_entries.end()) {
++        return iter->second;
+     }
+ 
+     IR::Block ir_block = GenerateIR(descriptor);
+@@ -71,6 +84,7 @@ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
+ }
+ 
+ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors) {
++    // Caller holds cache_mu when invoked from FastmemCallback/InvalidateCacheRanges in shared mode.
+     UnprotectCodeMemory();
+ 
+     for (const auto& descriptor : descriptors) {
+@@ -81,7 +95,9 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+ 
+         // Unlink before removal because InvalidateBasicBlocks can be called within a fastmem callback,
+         // and the currently executing block may have references to itself which need to be unlinked.
+-        RelinkForDescriptor(descriptor, nullptr);
++        if (!is_shared) {
++            RelinkForDescriptor(descriptor, nullptr);
++        }
+ 
+         block_entries.erase(iter);
+     }
+@@ -90,6 +106,7 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+ }
+ 
+ void AddressSpace::ClearCache() {
++    if (is_shared) return;  // Never wipe executable code pages while sibling threads are running them.
+     block_entries.clear();
+     reverse_block_entries.clear();
+     block_infos.clear();
+@@ -109,7 +126,12 @@ size_t AddressSpace::GetRemainingSize() {
+ 
+ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
+     if (GetRemainingSize() < 1024 * 1024) {
+-        ClearCache();
++        if (!is_shared) {
++            ClearCache();
++        } else {
++            // Shared cache near capacity: stop relinking and bounce to safe exception if truly exhausted.
++            ASSERT_MSG(GetRemainingSize() >= 16384, "shared code cache exhausted");
++        }
+     }
+ 
+     UnprotectCodeMemory();
+@@ -121,7 +143,9 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
+     ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
+ 
+     Link(block_info);
+-    RelinkForDescriptor(block.Location(), block_info.entry_point);
++    if (!is_shared) {
++        RelinkForDescriptor(block.Location(), block_info.entry_point);
++    }
+ 
+     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+     ProtectCodeMemory();
+@@ -266,8 +290,16 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
+     }
+ 
+     for (auto [target_descriptor, list] : block_info.block_relocations) {
++        const auto tit = block_entries.find(target_descriptor);
++        const CodePtr target_ptr = (tit != block_entries.end()) ? tit->second : nullptr;
++        if (is_shared) {
++            // Link newly emitted (not yet published) block directly to immutable targets so no BRK(0)
++            // placeholder remains, without storing back-references for later live ADRL patching.
++            LinkBlockLinks(block_info.entry_point, target_ptr, list);
++            continue;
++        }
+         block_references[target_descriptor].insert(block_info.entry_point);
+-        LinkBlockLinks(block_info.entry_point, Get(target_descriptor), list);
++        LinkBlockLinks(block_info.entry_point, target_ptr, list);
+     }
+ }
+ 
+@@ -315,10 +347,18 @@ void AddressSpace::RelinkForDescriptor(IR::LocationDescriptor target_descriptor,
+ }
+ 
+ FakeCall AddressSpace::FastmemCallback(u64 host_pc) {
++    std::unique_lock<std::mutex> lk(cache_mu, std::defer_lock);
++    if (is_shared) lk.lock();
+     {
+         const auto host_ptr = mcl::bit_cast<CodePtr>(host_pc);
+ 
+-        const auto entry_point = ReverseGetEntryPoint(host_ptr);
++        const auto entry_point = [&]() -> CodePtr {
++            if (auto iter = reverse_block_entries.upper_bound(host_ptr); iter != reverse_block_entries.begin()) {
++                --iter;
++                return iter->first;
++            }
++            return nullptr;
++        }();
+         if (!entry_point) {
+             goto fail;
+         }
+diff --git a/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/backend/arm64/address_space.h
+index 835566b..557ee0f 100644
+--- a/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/backend/arm64/address_space.h
+@@ -6,6 +6,7 @@
+ #pragma once
+ 
+ #include <map>
++#include <mutex>
+ #include <optional>
+ 
+ #include <mcl/stdint.hpp>
+@@ -45,6 +46,10 @@ public:
+ 
+     void DumpDisassembly() const;
+ 
++    void SetShared(bool shared) { is_shared = shared; }
++    bool IsShared() const { return is_shared; }
++    std::mutex& CacheMutex() const { return cache_mu; }
++
+ protected:
+     virtual EmitConfig GetEmitConfig() = 0;
+     virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
+@@ -82,6 +87,8 @@ protected:
+ 
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
++    mutable std::mutex cache_mu;
++    bool is_shared = false;
+ 
+     struct PreludeInfo {
+         std::ptrdiff_t end_of_prelude;
+diff --git a/src/dynarmic/backend/x64/a32_interface.cpp b/src/dynarmic/backend/x64/a32_interface.cpp
+index d690aad..031894b 100644
+--- a/src/dynarmic/backend/x64/a32_interface.cpp
++++ b/src/dynarmic/backend/x64/a32_interface.cpp
+@@ -267,9 +267,22 @@ private:
+     std::mutex invalidation_mutex;
+ };
+ 
++struct SharedAddressSpace final {};
++
+ Jit::Jit(UserConfig conf)
+         : impl(std::make_unique<Impl>(this, std::move(conf))) {}
+ 
++Jit::Jit(UserConfig conf, std::shared_ptr<SharedAddressSpace>)
++        : impl(std::make_unique<Impl>(this, std::move(conf))) {}
++
++std::shared_ptr<SharedAddressSpace> Jit::CreateSharedAddressSpace(UserConfig) {
++    return nullptr;
++}
++
++void Jit::SetThreadProcessorId(std::size_t) {}
++
++void Jit::InvalidateSharedRange(const std::shared_ptr<SharedAddressSpace>&, std::uint32_t, std::size_t) {}
++
+ Jit::~Jit() = default;
+ 
+ HaltReason Jit::Run() {
+diff --git a/src/dynarmic/interface/A32/a32.h b/src/dynarmic/interface/A32/a32.h
+index e1c5b40..858f46a 100644
+--- a/src/dynarmic/interface/A32/a32.h
++++ b/src/dynarmic/interface/A32/a32.h
+@@ -17,11 +17,22 @@
+ namespace Dynarmic {
+ namespace A32 {
+ 
++struct SharedAddressSpace;
++
+ class Jit final {
+ public:
+     explicit Jit(UserConfig conf);
++    Jit(UserConfig conf, std::shared_ptr<SharedAddressSpace> shared);
+     ~Jit();
+ 
++    /// Creates a thread-safe shared ARM64 code cache reusable across all worker threads in one process.
++    /// Returns nullptr on backends that do not implement shared caches (falls back to per-thread Jit).
++    static std::shared_ptr<SharedAddressSpace> CreateSharedAddressSpace(UserConfig conf);
++    /// Sets the calling thread's ExclusiveMonitor processor_id for fallback exclusive ops in a shared cache.
++    static void SetThreadProcessorId(std::size_t proc_id);
++    /// Invalidates a guest address range inside a shared code cache (affects all worker threads).
++    static void InvalidateSharedRange(const std::shared_ptr<SharedAddressSpace>& shared, std::uint32_t start_address, std::size_t length);
++
+     /**
+      * Runs the emulated CPU.
+      * Cannot be recursively called.

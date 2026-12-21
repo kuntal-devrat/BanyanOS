@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "description": "Verified public upstream sources for VineOS multi-OS support (Android 4.x, Windows Apps/Games, SteamOS/Steam, Android 12+ Cuttlefish). Proprietary Windows and SteamOS recovery ISOs are intentionally excluded.",
+  "components": [
+    {
+      "id": "ge-proton-11-19-aarch64",
+      "osTypes": ["windows_app", "steamos_client"],
+      "kind": "proton_wine",
+      "arch": "arm64-v8a",
+      "version": "GE-Proton11-19",
+      "url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-19/GE-Proton11-19-aarch64.tar.gz",
+      "sha256": "edc336d5538bec08a13a60a308ddf6b4062c0a39e5b5c01da627f44c08bf5a71",
+      "sizeBytes": 682739098,
+      "license": "Various open-source (LGPL/MIT/BSD)",
+      "checksumStatus": "verified_github_digest"
+    },
+    {
+      "id": "ge-proton-11-19-x86_64",
+      "osTypes": ["windows_app", "steamos_client"],
+      "kind": "proton_wine",
+      "arch": "x86_64",
+      "version": "GE-Proton11-19",
+      "url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-19/GE-Proton11-19-x86_64.tar.gz",
+      "sha256": "84f8a906b3bf0597489050ddc709f205ba13668debeb412e26c921675b877f9f",
+      "sizeBytes": 599002993,
+      "license": "Various open-source (LGPL/MIT/BSD)",
+      "checksumStatus": "verified_github_digest"
+    },
+    {
+      "id": "dxvk-3.2.1",
+      "osTypes": ["windows_app", "steamos_client"],
+      "kind": "dxvk",
+      "arch": "x86_64",
+      "version": "v3.2.1",
+      "url": "https://github.com/doitsujin/dxvk/releases/download/v3.2.1/dxvk-3.2.1.tar.gz",
+      "sha256": "18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c",
+      "sizeBytes": 18671440,
+      "license": "Zlib",
+      "checksumStatus": "verified_github_digest"
+    },
+    {
+      "id": "vkd3d-proton-3.2",
+      "osTypes": ["windows_app", "steamos_client"],
+      "kind": "vkd3d_proton",
+      "arch": "x86_64",
+      "version": "v3.2",
+      "url": "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst",
+      "sha256": "48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b",
+      "sizeBytes": 5739576,
+      "license": "LGPL-2.1",
+      "checksumStatus": "verified_github_digest"
+    },
+    {
+      "id": "box64-v0.4.4",
+      "osTypes": ["windows_app", "steamos_client"],
+      "kind": "translator_source",
+      "arch": "arm64-v8a",
+      "version": "v0.4.4",
+      "url": "https://github.com/ptitSeb/box64/releases/tag/v0.4.4",
+      "sha256": "",
+      "sizeBytes": 0,
+      "license": "MIT",
+      "checksumStatus": "release_page_reference"
+    },
+    {
+      "id": "fex-2612.1",
+      "osTypes": ["windows_app", "steamos_client"],
+      "kind": "translator_source",
+      "arch": "arm64-v8a",
+      "version": "FEX-2612.1",
+      "url": "https://github.com/FEX-Emu/FEX/releases/tag/FEX-2612.1",
+      "sha256": "",
+      "sizeBytes": 0,
+      "license": "MIT",
+      "checksumStatus": "release_page_reference"
+    }
+  ],
+  "images": [
+    {
+      "id": "android-x86-4.4-r5",
+      "osType": "android_legacy",
+      "displayName": "Android 4.4.4 KitKat (Android-x86 4.4-r5)",
+      "format": "iso",
+      "arch": "x86",
+      "url": "https://sourceforge.net/projects/android-x86/files/Release%204.4/android-x86-4.4-r5.iso/download",
+      "sha256": "",
+      "license": "Apache-2.0",
+      "requiresUserImport": true,
+      "notes": "Requires a full-system VM backend (QEMU/legacy kernel); modern Android kernels dropped ashmem & old Binder."
+    },
+    {
+      "id": "cuttlefish-aosp-arm64",
+      "osType": "android",
+      "displayName": "AOSP Cuttlefish arm64 (ci.android.com)",
+      "format": "vrom",
+      "arch": "arm64-v8a",
+      "url": "https://ci.android.com/",
+      "sha256": "",
+      "license": "Apache-2.0",
+      "requiresUserImport": true,
+      "notes": "Download aosp_cf_arm64_only_phone-img-*.zip, patch with rom/INIT_PATCH.md, and package via rom/cuttlefish/import_cuttlefish.py."
+    },
+    {
+      "id": "windows-desktop-byo",
+      "osType": "windows_os",
+      "displayName": "Windows Desktop OS (User-supplied ISO)",
+      "format": "iso",
+      "arch": "x86_64",
+      "url": "",
+      "sha256": "",
+      "license": "Proprietary",
+      "requiresUserImport": true,
+      "notes": "Proprietary OS; bring your own ISO. For gaming performance, prefer the windows_app translation-layer stack."
+    },
+    {
+      "id": "steamos-recovery-byo",
+      "osType": "steamos_os",
+      "displayName": "SteamOS Recovery ISO (User-supplied ISO)",
+      "format": "iso",
+      "arch": "x86_64",
+      "url": "",
+      "sha256": "",
+      "license": "Proprietary / Mixed",
+      "requiresUserImport": true,
+      "notes": "Bring your own SteamOS/HoloISO/Bazzite ISO. For gaming performance, prefer the steamos_client translation-layer stack."
+    }
+  ]
+}
